@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "TubeNote — Clean YouTube Transcript & AI Summary Exporter",
+  "short_name": "TubeNote",
+  "version": "1.0.0",
+  "description": "Merge YouTube captions into clean timestamped paragraphs, export MD/SRT/TXT/JSON & 1-click AI summaries — 100% local, no server.",
+  "permissions": [
+    "activeTab",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://api.gumroad.com/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "TubeNote — Clean YouTube Transcript & AI Summary Exporter",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/watch*"
+      ],
+      "js": [
+        "lib/transcript-extractor.js",
+        "lib/paragraph-merger.js",
+        "lib/prompt-presets.js",
+        "lib/exporter.js",
+        "lib/license-manager.js",
+        "content/content.js"
+      ],
+      "css": [
+        "content/content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self';"
+  }
+}

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TubeNote — Clean YouTube Transcript &amp; AI Summary Exporter</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon32.png" width="28" height="28" alt="TubeNote icon">
+        <div class="brand-text">
+          <div class="brand-title">TubeNote</div>
+          <div class="brand-sub">Clean YouTube Transcripts &amp; AI</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="tier-badge" class="badge badge-free">FREE</span>
+        <button id="theme-toggle" class="icon-btn" type="button" title="Toggle Dark / Light theme" aria-label="Toggle Dark or Light theme">☾</button>
+      </div>
+    </header>
+
+    <!-- Status / Toast Banner -->
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- Daily Markdown Quota Card -->
+    <section class="quota-card">
+      <div class="quota-row">
+        <span id="quota-label" class="quota-label">0 / 3 Free Clean MD exports today</span>
+        <span class="quota-hint">Raw Copy: ∞</span>
+      </div>
+      <div class="quota-bar-track" id="quota-bar-track">
+        <div class="quota-bar-fill" id="quota-bar-fill"></div>
+      </div>
+    </section>
+
+    <!-- Active YouTube Video Card -->
+    <section class="card video-card" id="video-card">
+      <div class="video-head">
+        <div class="video-info">
+          <div id="video-title" class="video-title">Open a YouTube watch page</div>
+          <div id="video-meta" class="video-meta">Visit youtube.com/watch?v=... to extract clean transcripts locally.</div>
+        </div>
+        <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button" title="Refresh transcript">↻</button>
+      </div>
+      <div id="track-row" class="track-row hidden">
+        <label class="track-label" for="track-select">Caption Track</label>
+        <select id="track-select" class="select select-sm" aria-label="Caption track language"></select>
+      </div>
+    </section>
+
+    <!-- 1-Click Transcript Export Card -->
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">Clean Transcript Export</span>
+        <span id="export-stats" class="card-sub">Ready</span>
+      </div>
+
+      <div class="btn-grid-2">
+        <button id="copy-raw-btn" class="btn btn-secondary" type="button">Copy Raw Text</button>
+        <button id="export-md-btn" class="btn btn-primary" type="button">Export Clean .md</button>
+      </div>
+
+      <div class="toc-row">
+        <label class="checkbox-label">
+          <input id="chapter-toc-checkbox" type="checkbox">
+          <span>Include Chapter Table of Contents</span>
+        </label>
+        <span id="toc-pro-pill" class="badge badge-pro-mini">PRO</span>
+      </div>
+
+      <div class="btn-grid-3">
+        <button id="export-txt-btn" class="btn btn-secondary btn-sm" type="button">Download .txt</button>
+        <button id="export-srt-btn" class="btn btn-secondary btn-sm" type="button">
+          <span>.srt</span>
+          <span class="badge badge-pro-mini pro-only-badge">PRO</span>
+        </button>
+        <button id="export-json-btn" class="btn btn-secondary btn-sm" type="button">
+          <span>.json</span>
+          <span class="badge badge-pro-mini pro-only-badge">PRO</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 1-Click AI Summary Pack Card -->
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">1-Click AI Summary Pack</span>
+        <span class="card-sub">Copy &amp; Open AI</span>
+      </div>
+
+      <div class="preset-row">
+        <select id="preset-select" class="select" aria-label="AI Summary Preset">
+          <option value="key_summary">Key Summary (핵심 요약) — Free</option>
+          <option value="study_notes">Study Notes (학습 노트) — PRO</option>
+          <option value="action_items">Action Items (실행 항목) — PRO</option>
+          <option value="custom">Custom AI Prompt (커스텀) — PRO</option>
+        </select>
+        <button id="toggle-custom-btn" class="btn btn-ghost btn-sm" type="button">Edit</button>
+      </div>
+
+      <div id="custom-prompt-panel" class="custom-panel hidden">
+        <label class="field-label" for="custom-prompt-input">
+          Custom Prompt Template <span class="field-hint">{{title}}, {{channel}}, {{url}}, {{transcript}}</span>
+        </label>
+        <textarea id="custom-prompt-input" class="textarea" rows="4" placeholder="Write your custom AI summary prompt..."></textarea>
+        <div class="custom-actions">
+          <button id="reset-custom-btn" class="btn btn-ghost btn-sm" type="button">Reset</button>
+          <button id="save-custom-btn" class="btn btn-primary btn-sm" type="button">Save Custom Prompt</button>
+        </div>
+      </div>
+
+      <button id="copy-ai-btn" class="btn btn-primary btn-full" type="button">Copy AI Prompt + Clean Transcript</button>
+
+      <div class="ai-launch-row">
+        <button id="open-chatgpt-btn" class="btn btn-secondary btn-sm" type="button" data-ai-url="https://chatgpt.com/" data-ai-name="ChatGPT">ChatGPT ↗</button>
+        <button id="open-claude-btn" class="btn btn-secondary btn-sm" type="button" data-ai-url="https://claude.ai/new" data-ai-name="Claude">Claude ↗</button>
+        <button id="open-gemini-btn" class="btn btn-secondary btn-sm" type="button" data-ai-url="https://gemini.google.com/app" data-ai-name="Gemini">Gemini ↗</button>
+      </div>
+    </section>
+
+    <!-- Gumroad Pro License Card -->
+    <section class="card license-card" id="license-card">
+      <div class="card-head">
+        <span class="card-title" id="license-title">TubeNote Pro ($9 One-Time)</span>
+        <a id="upgrade-link" class="link-pill" href="https://gumroad.com/l/tubenote-pro" target="_blank" rel="noopener noreferrer">Get Pro ↗</a>
+      </div>
+
+      <div id="license-free-panel">
+        <p class="license-desc">Unlock unlimited Clean MD, <code>.srt</code> &amp; <code>.json</code> exports, automatic Chapter TOC, and Study Notes / Action Items / Custom AI prompts.</p>
+        <form id="license-form" class="license-form">
+          <input id="license-key-input" class="input input-sm" type="text" placeholder="Enter Gumroad license key..." autocomplete="off">
+          <button id="activate-btn" class="btn btn-primary btn-sm" type="submit">Activate</button>
+        </form>
+      </div>
+
+      <div id="license-pro-panel" class="hidden">
+        <div class="pro-meta">
+          <span id="pro-key-display" class="pro-key">****</span>
+          <span id="pro-status-note" class="pro-note">Verified via Gumroad</span>
+        </div>
+        <div class="pro-actions">
+          <button id="reverify-btn" class="btn btn-ghost btn-sm" type="button">Re-verify</button>
+          <button id="deactivate-btn" class="btn btn-danger-ghost btn-sm" type="button">Deactivate</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CleanParse Lab Cross-Promotion Footer -->
+    <footer class="footer">
+      <div class="footer-brand">CleanParse Lab · 100% Local · Zero Servers</div>
+      <div class="promo-links">
+        <a id="chattable-promo-link" class="promo-link" href="https://github.com/ZhannaBee/chattable-ai-exporter" target="_blank" rel="noopener noreferrer">
+          ChatTable (.xlsx) ↗
+        </a>
+        <span class="promo-sep">·</span>
+        <a id="promptkit-promo-link" class="promo-link" href="https://github.com/ZhannaBee/promptkit-ai-extension" target="_blank" rel="noopener noreferrer">
+          PromptKit (/p Vault) ↗
+        </a>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../lib/transcript-extractor.js"></script>
+  <script src="../lib/paragraph-merger.js"></script>
+  <script src="../lib/prompt-presets.js"></script>
+  <script src="../lib/exporter.js"></script>
+  <script src="../lib/license-manager.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

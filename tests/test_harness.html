@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>TubeNote Headless Chrome Verification Harness</title>
+</head>
+<body>
+  <!-- Mock YouTube Watch Page DOM -->
+  <ytd-app id="mock-yt-app">
+    <div id="primary">
+      <div id="primary-inner">
+        <video id="mock-video"></video>
+        <ytd-watch-metadata>
+          <h1><yt-formatted-string id="mock-title">실전 YouTube AI 요약 파이프라인 (2026)</yt-formatted-string></h1>
+          <ytd-channel-name><a id="mock-channel">CleanParse Lab Channel</a></ytd-channel-name>
+        </ytd-watch-metadata>
+        <div id="below"></div>
+      </div>
+    </div>
+    <div id="secondary">
+      <div id="secondary-inner"></div>
+    </div>
+    <!-- Mock Transcript Panel DOM for fallback test -->
+    <ytd-transcript-segment-list-renderer id="mock-transcript-panel" style="display:none;">
+      <div id="segments-container">
+        <ytd-transcript-section-header-renderer>Intro &amp; Setup</ytd-transcript-section-header-renderer>
+        <ytd-transcript-segment-renderer>
+          <div class="segment-timestamp">0:00</div>
+          <yt-formatted-string class="segment-text">Welcome to the DOM fallback test.</yt-formatted-string>
+        </ytd-transcript-segment-renderer>
+        <ytd-transcript-segment-renderer>
+          <div class="segment-timestamp">0:05</div>
+          <yt-formatted-string class="segment-text">This tests Korean UTF-8 한글 자막 추출도 완벽하게 동작합니다.</yt-formatted-string>
+        </ytd-transcript-segment-renderer>
+        <ytd-transcript-section-header-renderer>Deep Dive</ytd-transcript-section-header-renderer>
+        <ytd-transcript-segment-renderer>
+          <div class="segment-timestamp">3:42</div>
+          <yt-formatted-string class="segment-text">At 03:42 we jump into the architecture section.</yt-formatted-string>
+        </ytd-transcript-segment-renderer>
+      </div>
+    </ytd-transcript-segment-list-renderer>
+  </ytd-app>
+
+  <pre id="test-result">RUNNING...</pre>
+
+  <script src="../extension/lib/transcript-extractor.js"></script>
+  <script src="../extension/lib/paragraph-merger.js"></script>
+  <script src="../extension/lib/prompt-presets.js"></script>
+  <script src="../extension/lib/exporter.js"></script>
+  <script src="../extension/lib/license-manager.js"></script>
+  <script src="../extension/content/content.js"></script>
+
+  <script>
+    (async function runSuite() {
+      const results = [];
+      const artifacts = {};
+
+      async function test(name, fn) {
+        try {
+          await fn();
+          results.push({ name, passed: true });
+        } catch (err) {
+          results.push({ name, passed: false, error: err && err.message ? err.message : String(err) });
+        }
+      }
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || 'Assertion failed');
+      }
+
+      const Extractor = window.TubeNote.TranscriptExtractor;
+      const Merger = window.TubeNote.ParagraphMerger;
+      const Presets = window.TubeNote.PromptPresets;
+      const Exporter = window.TubeNote.Exporter;
+      const LM = window.TubeNote.LicenseManager;
+
+      // 1. Caption XML v1 + Timedtext XML v3 + JSON3 parsing & UTF-8 entity decoding
+      await test('Caption XML v1, Timedtext XML v3 & JSON3 parsing with Korean/English UTF-8', async () => {
+        const xmlV1 = [
+          '<?xml version="1.0" encoding="utf-8" ?>',
+          '<transcript>',
+          '  <text start="0.50" dur="2.10">안녕하세요 &amp; 반갑습니다.</text>',
+          '  <text start="2.80" dur="2.40">오늘은 YouTube 자막을 &#39;클린 문단&#39;으로 합칩니다.</text>',
+          '  <text start="222.0" dur="3.50">At 03:42 we benchmark &quot;TubeNote&quot; latency.</text>',
+          '</transcript>'
+        ].join('\n');
+
+        const cuesV1 = Extractor.parseXmlCaptions(xmlV1);
+        assert(cuesV1.length === 3, 'Expected 3 XML v1 cues, got ' + cuesV1.length);
+        assert(cuesV1[0].text === '안녕하세요 & 반갑습니다.', 'Entity decode failed: ' + cuesV1[0].text);
+        assert(cuesV1[1].text.includes("'클린 문단'"), 'Korean + &#39; failed: ' + cuesV1[1].text);
+        assert(cuesV1[2].startSec === 222, 'Expected startSec 222');
+
+        const xmlV3 = [
+          '<timedtext format="3"><body>',
+          '  <p t="1250" d="2400"><s>Hello </s><s>world!</s></p>',
+          '  <p t="4100" d="1900"><s>한글 테스트</s><s> 완료.</s></p>',
+          '</body></timedtext>'
+        ].join('');
+        const cuesV3 = Extractor.parseXmlCaptions(xmlV3);
+        assert(cuesV3.length === 2, 'Expected 2 XML v3 cues');
+        assert(cuesV3[0].text === 'Hello world!' && Math.abs(cuesV3[0].startSec - 1.25) < 0.001);
+        assert(cuesV3[1].text === '한글 테스트 완료.');
+
+        const json3 = {
+          events: [
+            { tStartMs: 0, dDurationMs: 1800, segs: [{ utf8: 'First ' }, { utf8: 'segment.' }] },
+            { tStartMs: 2000, dDurationMs: 2500, segs: [{ utf8: '두 번째 ' }, { utf8: '문장입니다' }] }
+          ]
+        };
+        const cuesJ3 = Extractor.parseJson3Captions(json3);
+        assert(cuesJ3.length === 2, 'Expected 2 JSON3 cues');
+        assert(cuesJ3[0].text === 'First segment.' && cuesJ3[1].text === '두 번째 문장입니다');
+      });
+
+      // 2. YouTube Transcript Panel DOM fallback (with section headers as chapters)
+      await test('YouTube Transcript Panel DOM fallback extraction (cues + chapters)', async () => {
+        const res = Extractor.extractTranscriptFromDom(document);
+        assert(res.cues.length === 3, 'Expected 3 DOM transcript cues, got ' + res.cues.length);
+        assert(res.cues[1].text.includes('한글 자막 추출도'), 'Korean DOM text missing');
+        assert(res.cues[2].startSec === 222, 'Expected 3:42 -> 222s, got ' + res.cues[2].startSec);
+        assert(res.chapters.length === 2, 'Expected 2 DOM chapters, got ' + res.chapters.length);
+        assert(res.chapters[0].title === 'Intro & Setup' && res.chapters[1].title === 'Deep Dive');
+      });
+
+      // 3. Korean + English Clean Paragraph Merging (punctuation, 2s+ gap, chapter boundary, dedupe) & timestamp links
+      await test('Korean & English paragraph merging (2s+ gap, chapter split, punctuation, clickable links)', async () => {
+        const chapters = [
+          { title: '01. 도입', startSec: 0 },
+          { title: '02. 핵심 아키텍처', startSec: 222 },
+          { title: '03. 1시간 돌파 Q&A', startSec: 3909 }
+        ];
+        const rawCues = [
+          // Should merge into Paragraph 1 (no 2s gap, rolling overlap dedupe)
+          { startSec: 0.0, durSec: 2.0, endSec: 2.0, text: '안녕하세요 오늘은 유튜브 자동 자막을' },
+          { startSec: 2.1, durSec: 2.2, endSec: 4.3, text: '자동 자막을 깔끔한 문단으로 정리하는 방법을 알아보겠습니다.' },
+          // 2.7s pause (>= 2.0s threshold) -> MUST split into Paragraph 2
+          { startSec: 7.0, durSec: 2.5, endSec: 9.5, text: 'Second paragraph starts after a 2.7 second pause.' },
+          { startSec: 9.6, durSec: 2.4, endSec: 12.0, text: 'Short captions continue smoothly without breaking mid-thought.' },
+          // Chapter boundary at 222s (03:42) -> MUST split into Paragraph 3 with chapterTitle
+          { startSec: 222.0, durSec: 3.1, endSec: 225.1, text: 'Now at 03:42 we explain the local-first architecture.' },
+          { startSec: 225.2, durSec: 3.0, endSec: 228.2, text: 'Everything runs in your browser with $0 server cost.' },
+          // Over 1 hour timestamp (1:05:09 = 3909s) -> Paragraph 4
+          { startSec: 3909.4, durSec: 4.0, endSec: 3913.4, text: '마지막으로 1시간이 넘는 긴 영상의 타임스탬프 링크도 테스트합니다.' }
+        ];
+
+        const paragraphs = Merger.mergeTranscriptToParagraphs(rawCues, {
+          videoId: 'abc123XYZ89',
+          chapters,
+          gapThresholdSec: 2.0
+        });
+
+        assert(paragraphs.length === 4, 'Expected 4 merged paragraphs, got ' + paragraphs.length);
+        assert(paragraphs[0].text === '안녕하세요 오늘은 유튜브 자동 자막을 깔끔한 문단으로 정리하는 방법을 알아보겠습니다.',
+          'Rolling overlap dedupe failed: ' + paragraphs[0].text);
+        assert(paragraphs[1].startSec === 7.0 && paragraphs[1].text.includes('Second paragraph'),
+          '2s+ pause split failed');
+        assert(paragraphs[2].chapterTitle === '02. 핵심 아키텍처', 'Chapter boundary split failed');
+        assert(paragraphs[2].markdownLink === '[03:42](https://youtu.be/abc123XYZ89?t=222)',
+          'Expected [03:42](https://youtu.be/abc123XYZ89?t=222), got ' + paragraphs[2].markdownLink);
+        assert(paragraphs[3].markdownLink === '[1:05:09](https://youtu.be/abc123XYZ89?t=3909)',
+          'Expected [1:05:09](https://youtu.be/abc123XYZ89?t=3909), got ' + paragraphs[3].markdownLink);
+
+        // Save export artifacts for Python structural validation
+        const mockData = {
+          video: {
+            id: 'abc123XYZ89',
+            title: '실전 YouTube AI 요약 파이프라인 (2026)',
+            channel: 'CleanParse Lab Channel',
+            url: 'https://www.youtube.com/watch?v=abc123XYZ89',
+            shortUrl: 'https://youtu.be/abc123XYZ89',
+            durationSec: 4000
+          },
+          selectedTrack: { id: 'ko_0', languageCode: 'ko', label: '한국어 (auto)', isAuto: true },
+          chapters,
+          cues: rawCues,
+          source: 'caption_track'
+        };
+
+        artifacts.markdownWithToc = Exporter.buildMarkdownDocument(mockData, paragraphs, {
+          includeChapterToc: true,
+          exportedDate: '2026-12-09'
+        });
+        artifacts.markdownFree = Exporter.buildMarkdownDocument(mockData, paragraphs, {
+          includeChapterToc: false,
+          exportedDate: '2026-12-09'
+        });
+        artifacts.srtOutput = Exporter.buildSrtDocument(rawCues);
+        artifacts.txtOutput = Exporter.buildTxtDocument(mockData, paragraphs);
+        artifacts.jsonOutput = Exporter.buildJsonDocument(mockData, paragraphs, {
+          exportedAt: '2026-12-09T13:30:00.000Z'
+        });
+      });
+
+      // 4. SRT timecode formatting & non-overlapping cue validation
+      await test('SubRip (.srt) HH:MM:SS,mmm formatting & overlap clamping', async () => {
+        assert(Exporter.formatSrtTimecode(0) === '00:00:00,000');
+        assert(Exporter.formatSrtTimecode(222.456) === '00:03:42,456');
+        assert(Exporter.formatSrtTimecode(3909.5) === '01:05:09,500');
+
+        const overlappingCues = [
+          { startSec: 1.0, durSec: 5.0, endSec: 6.0, text: 'First overlapping line' },
+          { startSec: 3.5, durSec: 2.0, endSec: 5.5, text: 'Second line starts early' }
+        ];
+        const srt = Exporter.buildSrtDocument(overlappingCues);
+        assert(srt.includes('00:00:01,000 --> 00:00:03,500'), 'Overlapping end time should clamp to next startSec: ' + srt);
+        assert(srt.includes('00:00:03,500 --> 00:00:05,500'), 'Second SRT cue incorrect: ' + srt);
+      });
+
+      // 5. AI Summary Preset rendering & $ literal safety
+      await test('AI Summary presets (Free Key Summary + Pro Study Notes/Action Items/Custom) & $ literal safety', async () => {
+        const keyPreset = Presets.getPresetById('key_summary');
+        const studyPreset = Presets.getPresetById('study_notes');
+        const actionPreset = Presets.getPresetById('action_items');
+        assert(keyPreset.tier === 'free', 'key_summary must be free');
+        assert(studyPreset.tier === 'pro' && actionPreset.tier === 'pro', 'study_notes & action_items must be pro');
+
+        const rendered = Presets.renderSummaryPrompt(keyPreset.template, {
+          title: 'Price $9 & $100% Margin',
+          channel: 'CleanParse Lab',
+          url: 'https://www.youtube.com/watch?v=abc123XYZ89',
+          transcript: '[00:00] Cost is $0 with $& preserved.'
+        });
+        assert(rendered.includes('Price $9 & $100% Margin'), '$ in title corrupted');
+        assert(rendered.includes('Cost is $0 with $& preserved.'), '$& in transcript corrupted');
+      });
+
+      // 6. Free 3/day Markdown limit, daily reset, Pro Gumroad unlock, refund revocation & 30-day offline grace
+      await test('Free 3/day MD limit vs Gumroad Pro unlock, refund revocation & 30-day offline grace', async () => {
+        let currentNow = new Date('2026-12-09T10:00:00Z');
+        let gumroadBehavior = 'valid';
+        const calls = [];
+
+        const mockFetch = async (url, init) => {
+          calls.push({ url, body: init && init.body });
+          if (gumroadBehavior === 'network_error') {
+            throw new Error('Offline network failure');
+          }
+          if (gumroadBehavior === 'refunded') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ success: true, uses: 1, purchase: { refunded: true, email: 'buyer@example.com' } })
+            };
+          }
+          if (gumroadBehavior === 'invalid') {
+            return {
+              ok: false,
+              status: 404,
+              json: async () => ({ success: false, message: 'That license does not exist.' })
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ success: true, uses: 1, purchase: { refunded: false, email: 'pro@cleanparselab.dev' } })
+          };
+        };
+
+        const lm = LM.createLicenseManager({
+          storage: LM.createDefaultStorageAdapter(),
+          fetchFn: mockFetch,
+          nowFn: () => currentNow
+        });
+
+        // Free tier checks
+        assert((await lm.checkFeatureAccess('raw_copy')).allowed === true, 'raw_copy must be unlimited free');
+        assert((await lm.checkFeatureAccess('txt_export')).allowed === true, 'txt_export must be unlimited free');
+        assert((await lm.checkFeatureAccess('ai_preset_key_summary')).allowed === true, 'key_summary must be free');
+        assert((await lm.checkFeatureAccess('srt_export')).allowed === false, 'srt_export must be Pro-gated');
+        assert((await lm.checkFeatureAccess('json_export')).allowed === false, 'json_export must be Pro-gated');
+        assert((await lm.checkFeatureAccess('chapter_toc')).allowed === false, 'chapter_toc must be Pro-gated');
+        assert((await lm.checkFeatureAccess('ai_preset_pro')).allowed === false, 'study/action presets must be Pro-gated');
+        assert((await lm.checkFeatureAccess('custom_prompt')).allowed === false, 'custom_prompt must be Pro-gated');
+
+        // 3 Free Markdown exports allowed, 4th blocked
+        for (let i = 0; i < 3; i += 1) {
+          const check = await lm.checkFeatureAccess('markdown_export');
+          assert(check.allowed === true, 'Free MD #' + (i + 1) + ' should be allowed');
+          await lm.recordDailyMarkdownExport();
+        }
+        const fourth = await lm.checkFeatureAccess('markdown_export');
+        assert(fourth.allowed === false && fourth.reason === 'daily_limit_reached', '4th Free MD export must be blocked');
+
+        // Next calendar day resets Free quota to 3
+        currentNow = new Date('2026-12-10T01:00:00Z');
+        const nextDay = await lm.checkFeatureAccess('markdown_export');
+        assert(nextDay.allowed === true && nextDay.remaining === 3, 'Daily quota should reset on next day');
+
+        // Activate Gumroad Pro license
+        const act = await lm.verifyLicenseKey('TNPRO-9988-7766-5544');
+        assert(act.ok === true && act.tier === 'pro', 'Gumroad Pro verification failed');
+        assert(calls[0].url === 'https://api.gumroad.com/v2/licenses/verify', 'Must call official Gumroad endpoint');
+
+        // All Pro features now unlocked
+        assert((await lm.checkFeatureAccess('markdown_export')).unlimited === true);
+        assert((await lm.checkFeatureAccess('srt_export')).allowed === true);
+        assert((await lm.checkFeatureAccess('json_export')).allowed === true);
+        assert((await lm.checkFeatureAccess('chapter_toc')).allowed === true);
+        assert((await lm.checkFeatureAccess('ai_preset_pro')).allowed === true);
+        assert((await lm.checkFeatureAccess('custom_prompt')).allowed === true);
+
+        // Offline Day 15 -> stays Pro via 30-day offline grace
+        currentNow = new Date('2026-12-25T01:00:00Z');
+        gumroadBehavior = 'network_error';
+        const graceRes = await lm.reverifyCachedLicense({ force: true });
+        assert(graceRes.ok === true && graceRes.offlineGrace === true, 'Day 15 offline grace should remain Pro');
+        assert((await lm.getLicenseState()).tier === 'pro', 'Tier must stay pro within 30-day grace');
+
+        // Offline Day 31 -> grace expires and reverts to Free
+        currentNow = new Date('2027-01-10T02:00:00Z');
+        const expiredState = await lm.getLicenseState();
+        assert(expiredState.tier === 'free' && expiredState.offlineGraceExpired === true,
+          'Day 31 offline grace must expire back to free');
+
+        // Re-verify online -> restored, then Refunded -> immediately revoked!
+        gumroadBehavior = 'valid';
+        const restored = await lm.verifyLicenseKey('TNPRO-9988-7766-5544');
+        assert(restored.ok === true && restored.tier === 'pro');
+
+        gumroadBehavior = 'refunded';
+        const revoked = await lm.reverifyCachedLicense({ force: true });
+        assert(revoked.ok === false && revoked.error === 'license_revoked', 'Refunded key must be revoked');
+        assert((await lm.getLicenseState()).tier === 'free', 'Revoked key must revert to free');
+      });
+
+      // 7. YouTube SPA Navigation (yt-navigate-finish) + Shadow DOM Widget + Seek Video
+      await test('YouTube SPA transition (Video A -> Video B -> Home) & Shadow DOM UI', async () => {
+        const videoCatalog = {
+          vidA111: {
+            title: 'Video A: Local Privacy Architecture',
+            channel: 'TechLab',
+            tracks: {
+              ko: '<transcript><text start="0" dur="2.5">Welcome to Video A.</text><text start="5.0" dur="2.0">After pause in Video A.</text></transcript>',
+              en: '<transcript><text start="0" dur="2.5">English track for Video A.</text></transcript>'
+            }
+          },
+          vidB222: {
+            title: 'Video B: 한국어 유튜브 SPA 전환 테스트',
+            channel: 'CleanParse Lab',
+            tracks: {
+              ko: '<transcript><text start="10" dur="3.0">두 번째 영상으로 SPA 이동했습니다.</text><text start="14" dur="2.0">자막이 즉시 갱신됩니다.</text></transcript>',
+              en: '<transcript><text start="10" dur="3.0">Switched to English captions on Video B.</text></transcript>'
+            }
+          }
+        };
+
+        const mockFetch = async (url) => {
+          const u = String(url);
+          if (u.includes('youtube.com/watch?v=')) {
+            const vid = u.includes('vidB222') ? 'vidB222' : 'vidA111';
+            const entry = videoCatalog[vid];
+            const pr = {
+              videoDetails: { videoId: vid, title: entry.title, author: entry.channel, lengthSeconds: '180' },
+              captions: {
+                playerCaptionsTracklistRenderer: {
+                  captionTracks: [
+                    {
+                      baseUrl: 'https://www.youtube.com/api/timedtext?v=' + vid + '&lang=ko',
+                      languageCode: 'ko',
+                      name: { simpleText: 'Korean' },
+                      vssId: '.ko'
+                    },
+                    {
+                      baseUrl: 'https://www.youtube.com/api/timedtext?v=' + vid + '&lang=en',
+                      languageCode: 'en',
+                      name: { simpleText: 'English' },
+                      vssId: '.en'
+                    }
+                  ]
+                }
+              }
+            };
+            const html = '<html><script>var ytInitialPlayerResponse = ' + JSON.stringify(pr) + ';<\/script></html>';
+            return { ok: true, status: 200, text: async () => html };
+          }
+          if (u.includes('api/timedtext')) {
+            const vid = u.includes('vidB222') ? 'vidB222' : 'vidA111';
+            const lang = u.includes('lang=en') ? 'en' : 'ko';
+            return { ok: true, status: 200, text: async () => videoCatalog[vid].tracks[lang] };
+          }
+          return { ok: false, status: 404, text: async () => '' };
+        };
+
+        const lm = LM.createLicenseManager({ storage: LM.createDefaultStorageAdapter() });
+        const ctrl = window.TubeNote.createController({
+          document,
+          window,
+          fetchFn: mockFetch,
+          licenseManager: lm,
+          disableChromeTabs: true
+        });
+
+        const origHref = window.location.pathname + window.location.search;
+        window.history.pushState({}, '', '/watch?v=vidA111');
+        await ctrl.init({ force: true });
+        const host = document.getElementById('tubenote-shadow-host');
+        assert(host && host.shadowRoot, 'Shadow DOM host must be mounted');
+        assert(ctrl.state.videoId === 'vidA111', 'Expected videoId vidA111');
+        assert(ctrl.state.paragraphs.length === 2, 'Expected 2 paragraphs for Video A, got ' + ctrl.state.paragraphs.length);
+        assert(host.shadowRoot.getElementById('tn-meta-line').textContent.includes('2 clean paragraphs'));
+
+        // Simulate real YouTube SPA navigation via History API + yt-navigate-finish event
+        window.history.pushState({}, '', '/watch?v=vidB222');
+        window.dispatchEvent(new CustomEvent('yt-navigate-finish'));
+        await new Promise((r) => setTimeout(r, 60));
+        assert(ctrl.state.videoId === 'vidB222', 'yt-navigate-finish failed to update videoId to vidB222');
+        assert(ctrl.state.data.video.title.includes('한국어 유튜브 SPA'), 'SPA title not refreshed');
+        assert(ctrl.state.paragraphs[0].text.includes('두 번째 영상으로 SPA 이동했습니다.'), 'SPA transcript not refreshed');
+
+        // Switch caption language track via Shadow DOM select (ko -> en)
+        const langSelect = host.shadowRoot.getElementById('tn-lang-select');
+        assert(langSelect && langSelect.options.length === 2, 'Expected 2 caption track options');
+        langSelect.value = '.en';
+        langSelect.dispatchEvent(new Event('change'));
+        await new Promise((r) => setTimeout(r, 60));
+        assert(ctrl.state.paragraphs[0].text.includes('Switched to English captions on Video B.'), 'Track switch failed');
+
+        // Expand drawer and click timestamp link -> seeks <video>
+        const toggleBtn = host.shadowRoot.getElementById('tn-toggle-drawer');
+        toggleBtn.click();
+        const tsLink = host.shadowRoot.querySelector('.tn-ts-link');
+        assert(tsLink && tsLink.getAttribute('href') === 'https://youtu.be/vidB222?t=10', 'Unexpected Shadow DOM link href');
+        const mockVideo = document.getElementById('mock-video');
+        tsLink.click();
+        assert(mockVideo.currentTime === 10, 'Clicking timestamp link should seek video to 10s');
+
+        // Simulate leaving /watch to homepage -> hides widget cleanly
+        window.history.pushState({}, '', '/');
+        window.dispatchEvent(new CustomEvent('yt-navigate-finish'));
+        await new Promise((r) => setTimeout(r, 40));
+        assert(host.style.display === 'none', 'Widget must hide when navigating away from /watch');
+        window.history.replaceState({}, '', origHref);
+      });
+
+      const allPassed = results.every((r) => r.passed);
+      document.getElementById('test-result').textContent = JSON.stringify({
+        allPassed,
+        results,
+        artifacts
+      });
+    })();
+  </script>
+</body>
+</html>
