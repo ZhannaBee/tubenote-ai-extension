@@ -36,13 +36,44 @@ CHROME_CANDIDATES = [
     Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
     Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
     Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+    # Linux / CI container
+    Path("/usr/bin/google-chrome"),
+    Path("/usr/bin/google-chrome-stable"),
+    Path("/usr/bin/chromium"),
+    Path("/usr/bin/chromium-browser"),
+    Path("/usr/bin/microsoft-edge"),
+    Path("/opt/google/chrome/chrome"),
 ]
+
+# Playwright's bundled "Google Chrome for Testing" build, matched by version.
+PLAYWRIGHT_CHROME_GLOBS = [
+    Path.home() / ".cache/ms-playwright",
+    Path("/workspace/.cache/ms-playwright"),
+]
+
+
+def is_linux() -> bool:
+    return sys.platform.startswith("linux")
+
+
+def browser_flags() -> list[str]:
+    """Container-safe headless flags: --no-sandbox is only needed off Windows/macOS."""
+    flags = ["--headless=new", "--disable-gpu"]
+    if is_linux():
+        flags += ["--no-sandbox", "--disable-dev-shm-usage"]
+    return flags
 
 
 def find_browser() -> Path:
     for p in CHROME_CANDIDATES:
         if p.exists():
             return p
+    for root in PLAYWRIGHT_CHROME_GLOBS:
+        if not root.is_dir():
+            continue
+        for candidate in sorted(root.glob("chromium-*/chrome-linux64/chrome"), reverse=True):
+            if candidate.exists():
+                return candidate
     raise FileNotFoundError("Could not find Chrome or Edge binary for headless DOM tests.")
 
 
@@ -62,9 +93,7 @@ def run_browser_tests() -> dict:
             url = f"http://127.0.0.1:{port}/tests/test_harness.html"
             cmd = [
                 str(browser),
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
+                *browser_flags(),
                 "--virtual-time-budget=6000",
                 "--dump-dom",
                 url,
@@ -152,9 +181,7 @@ def verify_popup_renders_in_headless_chrome() -> None:
             url = f"http://127.0.0.1:{port}/extension/popup/popup.html"
             cmd = [
                 str(browser),
-                "--headless=new",
-                "--disable-gpu",
-                "--no-sandbox",
+                *browser_flags(),
                 "--virtual-time-budget=4000",
                 "--dump-dom",
                 url,

@@ -20,9 +20,9 @@
 
   const CONFIG = {
     GUMROAD_VERIFY_URL: 'https://api.gumroad.com/v2/licenses/verify',
-    // Replace with your live Gumroad Product ID before publishing Pro purchases
-    GUMROAD_PRODUCT_ID: 'tubenote-pro-exporter',
-    GUMROAD_CHECKOUT_URL: 'https://gumroad.com/l/tubenote-pro',
+    // Live Gumroad product: TubeNote Pro ($9 one-time)
+    GUMROAD_PRODUCT_ID: 'IoKK9DTUHoq8MzoLXXajgA==',
+    GUMROAD_CHECKOUT_URL: 'https://9413612092659.gumroad.com/l/tubenote-pro',
     CHATTABLE_PROMO_URL: 'https://github.com/ZhannaBee/chattable-ai-exporter',
     PROMPTKIT_PROMO_URL: 'https://github.com/ZhannaBee/promptkit-ai-extension',
     FREE_DAILY_MD_LIMIT: 3,
